@@ -1774,7 +1774,7 @@ select.error {
 
 .modal-close {
   color: var(--error);
-  border: var(--error-soft-light);
+  border-color: var(--error-soft-light);
 }
 
 .modal-close:hover {
