@@ -1805,7 +1805,7 @@ select.error {
 #modal-titulo .rango-badge-detail {
   display: inline-flex;
   align-items: center;
-  height: 36px;
+  height: 25px;
   margin: 0;
   padding: 0 0.75rem;
   font-size: inherit;
