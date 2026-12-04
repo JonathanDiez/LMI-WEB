@@ -628,18 +628,17 @@ body {
 }
 
 .rango-badge-detail {
-  display: inline-block;
-  margin-left: 0.5rem;
-  padding: 4px 8px;
-  border-radius: var(--radius);
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 0.75rem;
+  border-radius: var(--radius-sm);
   background: var(--accent-soft);
-  font-weight: 700;
-  font-size: 0.5rem;
-  color: var(--accent);
   border: 1px solid var(--accent);
-  position: relative;
-  transform: none;
-  transition: all 0.2s var(--ease);
+  color: var(--accent);
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: 1;
 }
 
 .pct-strong {
