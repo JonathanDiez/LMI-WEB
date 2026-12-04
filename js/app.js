@@ -978,6 +978,17 @@ modal?.addEventListener('click', (e) => {
   }
 });
 
+// Separa "Nombre Apellido #HASH" en { nombre: "Nombre_Apellido", hash: "HASH" }
+const parseNombreHash = (raw) => {
+  const s = String(raw || '').trim();
+  const m = s.match(/#\s*([A-Za-z0-9]+)/);
+  const base = m ? s.slice(0, m.index) : s;
+  return {
+    nombre: base.replace(/[\s|\-–·]+$/, '').trim().replace(/\s+/g, '_'),
+    hash: m ? m[1] : ''
+  };
+};
+
 // Mostrar Inventario
 async function mostrarInventarioMiembro(miembro) {
   try {
@@ -1070,6 +1081,12 @@ async function mostrarInventarioMiembro(miembro) {
           <span class="header-badge items-badge" style="font-weight:700;padding:0.2rem 0.5rem;border-radius:8px;border:1px solid var(--border);">${totalObjetos}</span>
         </div>
 
+        <div class="copy-btns">
+          <button type="button" class="btn-copy" data-copy="nombre" title="Copiar nombre">👤 Nombre</button>
+          <button type="button" class="btn-copy" data-copy="hash" title="Copiar hash">#️⃣ Hash</button>
+          <button type="button" class="btn-copy" data-copy="valor" title="Copiar valor">💰 Valor</button>
+        </div>
+
         <div style="display:flex;align-items:center;gap:0.5rem;">
           <button class="btn-delete btn-delete--big" id="clear-inventory">Vaciar inventario</button>
           <span class="header-badge total-badge" style="font-weight:700;padding:0.2rem 0.5rem;border-radius:8px;border:1px solid var(--border);">Valor total: <strong>${totalValorFmt} $</strong></span>
@@ -1079,9 +1096,29 @@ async function mostrarInventarioMiembro(miembro) {
       ${items.length ? `<div class="inventario-items">${itemCards}</div>` : `<p class="sub">Este miembro no tiene objetos en su inventario</p>`}
     `;
 
+    const copyValues = {
+      ...parseNombreHash(miembro.displayName || miembro.username || ''),
+      valor: String(Math.round(totalValor))
+    };
+
     body.onclick = async (e) => {
+      const copyBtn = e.target.closest('.btn-copy');
+      if (copyBtn) {
+        const key = copyBtn.dataset.copy;
+        const val = copyValues[key];
+        if (!val) return toast(`No se encontró ${key}`, 'error');
+        try {
+          await navigator.clipboard.writeText(val);
+          toast(`Copiado: ${val}`, 'info', 1400);
+        } catch (err) {
+          toast('No se pudo copiar', 'error');
+        }
+        return;
+      }
+
       const btn = e.target.closest('.item-delete');
       if (!btn) return;
+
       e.stopPropagation();
       const invId = btn.dataset.id;
       try {
