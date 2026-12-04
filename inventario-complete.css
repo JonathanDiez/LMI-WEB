@@ -1788,10 +1788,8 @@ select.error {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  height: 36px;
+  height: 25px;
   margin: 0;
-  font-size: 1rem;
-  font-weight: 800;
   line-height: 1;
   letter-spacing: 0;
 }
