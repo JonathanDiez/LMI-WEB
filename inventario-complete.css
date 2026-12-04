@@ -630,7 +630,7 @@ body {
 .rango-badge-detail {
   display: inline-flex;
   align-items: center;
-  height: 36px;
+  height: 25px;
   padding: 0 0.75rem;
   border-radius: var(--radius-sm);
   background: var(--accent-soft);
