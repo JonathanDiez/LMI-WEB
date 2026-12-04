@@ -1082,9 +1082,9 @@ async function mostrarInventarioMiembro(miembro) {
         </div>
 
         <div class="copy-btns">
-          <button type="button" class="btn-copy" data-copy="nombre" title="Copiar nombre">👤 Nombre</button>
-          <button type="button" class="btn-copy" data-copy="hash" title="Copiar hash">#️⃣ Hash</button>
-          <button type="button" class="btn-copy" data-copy="valor" title="Copiar valor">💰 Valor</button>
+          <button type="button" class="btn-copy" data-copy="nombre" title="Copiar nombre">👤</button>
+          <button type="button" class="btn-copy" data-copy="hash" title="Copiar hash">#️⃣</button>
+          <button type="button" class="btn-copy" data-copy="valor" title="Copiar valor">💰</button>
         </div>
 
         <div style="display:flex;align-items:center;gap:0.5rem;">
@@ -1101,21 +1101,26 @@ async function mostrarInventarioMiembro(miembro) {
       valor: String(Math.round(totalValor))
     };
 
-    body.onclick = async (e) => {
+    const copyBox = byId('modal-copy');
+    copyBox.innerHTML = `
+      <button type="button" class="btn-copy" data-copy="nombre" title="Copiar nombre">👤</button>
+      <button type="button" class="btn-copy" data-copy="hash" title="Copiar hash">#️⃣</button>
+      <button type="button" class="btn-copy" data-copy="valor" title="Copiar valor">💰</button>
+    `;
+    copyBox.onclick = async (e) => {
       const copyBtn = e.target.closest('.btn-copy');
-      if (copyBtn) {
-        const key = copyBtn.dataset.copy;
-        const val = copyValues[key];
-        if (!val) return toast(`No se encontró ${key}`, 'error');
-        try {
-          await navigator.clipboard.writeText(val);
-          toast(`Copiado: ${val}`, 'info', 1400);
-        } catch (err) {
-          toast('No se pudo copiar', 'error');
-        }
-        return;
+      if (!copyBtn) return;
+      const val = copyValues[copyBtn.dataset.copy];
+      if (!val) return toast(`No se encontró ${copyBtn.dataset.copy}`, 'error');
+      try {
+        await navigator.clipboard.writeText(val);
+        toast(`Copiado: ${val}`, 'info', 1400);
+      } catch (err) {
+        toast('No se pudo copiar', 'error');
       }
+    };
 
+    body.onclick = async (e) => {
       const btn = e.target.closest('.item-delete');
       if (!btn) return;
 
