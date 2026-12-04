@@ -1745,26 +1745,30 @@ select.error {
   display: flex;
   gap: 0.4rem;
   margin-left: auto;
-  margin-right: 0.75rem;
+  margin-right: 0.4rem;
 }
 
-.btn-copy {
+.btn-copy,
+.modal-close {
   width: 36px;
   height: 36px;
   padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   background: transparent;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+  color: var(--text-1);
   font-size: 1rem;
   cursor: pointer;
   opacity: 0.6;
   transition: all var(--duration-fast) var(--ease);
 }
 
-.btn-copy:hover {
+.btn-copy:hover,
+.modal-close:hover {
   opacity: 1;
   border-color: var(--accent);
   background: var(--accent-soft);
@@ -2062,31 +2066,6 @@ select.error {
 .confirm-actions .btn-sec {
   min-width: 0;
   flex: 1;
-}
-
-.modal-close {
-  background: var(--error-soft);
-  border: 1px solid transparent;
-  font-size: 1.25rem;
-  cursor: pointer;
-  color: var(--error);
-  padding: 0.5rem;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  transition: all var(--duration-normal) var(--ease);
-  flex-shrink: 0;
-}
-
-.modal-close:hover {
-  background: var(--error);
-  color: white;
-  transform: rotate(90deg) scale(1.1);
-  border-color: var(--error);
-  box-shadow: 0 0 12px rgba(239, 68, 68, 0.4);
 }
 
 .modal-top {
