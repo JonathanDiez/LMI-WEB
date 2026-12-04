@@ -1081,12 +1081,6 @@ async function mostrarInventarioMiembro(miembro) {
           <span class="header-badge items-badge" style="font-weight:700;padding:0.2rem 0.5rem;border-radius:8px;border:1px solid var(--border);">${totalObjetos}</span>
         </div>
 
-        <div class="copy-btns">
-          <button type="button" class="btn-copy" data-copy="nombre" title="Copiar nombre">👤</button>
-          <button type="button" class="btn-copy" data-copy="hash" title="Copiar hash">#️⃣</button>
-          <button type="button" class="btn-copy" data-copy="valor" title="Copiar valor">💰</button>
-        </div>
-
         <div style="display:flex;align-items:center;gap:0.5rem;">
           <button class="btn-delete btn-delete--big" id="clear-inventory">Vaciar inventario</button>
           <span class="header-badge total-badge" style="font-weight:700;padding:0.2rem 0.5rem;border-radius:8px;border:1px solid var(--border);">Valor total: <strong>${totalValorFmt} $</strong></span>
