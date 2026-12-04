@@ -1762,6 +1762,7 @@ select.error {
   border-radius: var(--radius-sm);
   color: var(--text-1);
   font-size: 1rem;
+  line-height: 1;
   cursor: pointer;
   opacity: 0.6;
   transition: all var(--duration-fast) var(--ease);
@@ -1772,6 +1773,44 @@ select.error {
   opacity: 1;
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+
+.modal-close {
+  color: var(--error);
+}
+
+.modal-close:hover {
+  border-color: var(--error);
+  background: var(--error-soft);
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.35);
+}
+
+/* ===========================
+   TITULO (MODAL TITULO)
+   =========================== */
+
+#modal-titulo {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 36px;
+  margin: 0;
+  font-size: 1rem;
+  letter-spacing: 0;
+}
+
+#modal-titulo .rango-titulo {
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+#modal-titulo .rango-badge-detail {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  margin: 0;
+  padding: 0 0.75rem;
+  font-size: 1rem;
 }
 
 /* ===========================
