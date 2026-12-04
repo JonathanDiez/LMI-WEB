@@ -1026,8 +1026,8 @@ async function mostrarInventarioMiembro(miembro) {
     }
 
     byId('modal-titulo').innerHTML = `
-      <span style="font-weight:800;letter-spacing:0.5px;text-transform:uppercase;">${escapeHtml(String(rangoNombre))}</span>
-      <span class="rango-badge-detail" style="margin-left:0.5rem;padding:4px 8px;border-radius:8px;border:1px solid var(--border);font-weight:700;">[${escapeHtml(badgeInside)}]</span>
+      <span class="rango-titulo">${escapeHtml(String(rangoNombre))}</span>
+      <span class="rango-badge-detail">[${escapeHtml(badgeInside)}]</span>
     `;
 
     byId('modal-subtitulo').innerHTML = `
