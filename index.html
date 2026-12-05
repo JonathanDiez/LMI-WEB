@@ -4,8 +4,9 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
   <title>Inventario LM</title>
-  <link rel="stylesheet" href="inventario-complete.css" />
+  <link rel="stylesheet" href="inventario-complete.css?v=2" />
   <link rel="icon" type="image/png" href="favicon.png" />
 </head>
 
@@ -152,7 +153,7 @@
                     <span>¿Tiene las 500 aportaciones?</span>
                   </label>
 
-                  <button id="btn-crear-miembro" class="btn-pri full-width" style="margin-top:1rem;">Crear
+                  <button id="btn-crear-miembro" class="btn-pri full-width mt-1">Crear
                     miembro</button>
                 </div>
               </div>
@@ -181,7 +182,7 @@
               <div id="lista-catalogo" class="catalogo-list"></div>
             </div>
 
-            <div class="panel-section" style="margin-top:2rem;padding-top:2rem;border-top:1px solid var(--border);">
+            <div class="panel-section panel-section--sep">
               <div class="panel-header">
                 <h4>Agregar nuevo objeto</h4>
               </div>
@@ -212,7 +213,7 @@
                   <span>Objeto pagable</span>
                 </label>
 
-                <button id="btn-crear-catalogo" class="btn-pri full-width" style="margin-top:1rem;">Agregar al
+                <button id="btn-crear-catalogo" class="btn-pri full-width mt-1">Agregar al
                   catálogo</button>
               </div>
             </div>
@@ -220,14 +221,14 @@
 
           <!-- INVENTARIOS -->
           <div id="view-inventarios" class="view">
-            <div class="view-header" style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;">
+            <div class="view-header view-header--split">
               <div>
                 <h3>🎒 Inventarios de Miembros</h3>
                 <p class="sub">Consulta inventarios por usuario o busca quién tiene un objeto específico</p>
               </div>
-              <div style="text-align:right;">
+              <div class="total-box">
                 <div class="small">Total a pagar a todos los miembros</div>
-                <strong id="total-pagar" style="font-size:1.5rem;">0 $</strong>
+                <strong id="total-pagar">0 $</strong>
               </div>
             </div>
 
@@ -250,7 +251,7 @@
             <p class="sub" id="modal-subtitulo"></p>
           </div>
           <div id="modal-copy" class="copy-btns"></div>
-          <button class="modal-close" id="modal-close">✕</button>
+          <button class="modal-close" id="modal-close" aria-label="Cerrar">✕</button>
         </div>
         <div id="modal-body"></div>
       </div>
@@ -273,10 +274,8 @@
     <!-- TOASTS -->
     <div id="toasts" class="toasts"></div>
   </div>
-  <script src="inventario-complete.js"></script>
-  <script type="module" src="js/app.js?v=1.1"></script>
+  <script src="inventario-complete.js?v=2"></script>
+  <script type="module" src="js/app.js?v=1.2"></script>
 </body>
 
-
 </html>
-

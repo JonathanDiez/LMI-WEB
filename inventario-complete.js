@@ -2,329 +2,251 @@
   'use strict';
 
   // ====================================
-  // AUDIO ENGINE — Web Audio API (sin archivos externos)
+  // AUDIO — Web Audio API (sin archivos externos)
   // ====================================
 
-  let audioCtx = null;
+  const SOUND_KEY = 'lm-sound';
+  let muted = false;
+  try { muted = localStorage.getItem(SOUND_KEY) === 'off'; } catch { }
 
-  function getAudioCtx() {
-    if (!audioCtx) {
+  let ctx = null;
+  let master = null;
+
+  function getCtx() {
+    if (!ctx) {
       try {
-        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      } catch (e) { return null; }
+        ctx = new (window.AudioContext || window.webkitAudioContext)();
+        master = ctx.createGain();
+        master.gain.value = 0.9;
+        const comp = ctx.createDynamicsCompressor();
+        master.connect(comp);
+        comp.connect(ctx.destination);
+      } catch { return null; }
     }
-    if (audioCtx.state === 'suspended') {
-      audioCtx.resume().catch(() => {});
-    }
-    return audioCtx;
+    if (ctx.state === 'suspended') ctx.resume().catch(() => { });
+    return ctx;
   }
 
   /**
-   * Genera un tono sintético breve.
-   * @param {number} freq - Frecuencia Hz
-   * @param {number} duration - Duración en segundos
-   * @param {'sine'|'square'|'sawtooth'|'triangle'} type - Forma de onda
-   * @param {number} gain - Volumen (0-1)
-   * @param {number} attack - Tiempo de ataque s
-   * @param {number} decay - Tiempo de caída s
+   * Tono sintético breve.
+   * @param {number} freq    Hz
+   * @param {number} dur     segundos
+   * @param {string} type    sine | square | sawtooth | triangle
+   * @param {number} gain    0-1
+   * @param {number} delay   segundos de retraso
+   * @param {number|null} slideTo  frecuencia final (barrido)
    */
-  function playTone(freq = 440, duration = 0.12, type = 'sine', gain = 0.12, attack = 0.004, decay = 0.1) {
-    const ctx = getAudioCtx();
-    if (!ctx) return;
+  function tone(freq = 440, dur = 0.12, type = 'sine', gain = 0.08, delay = 0, slideTo = null) {
+    if (muted) return;
+    const c = getCtx();
+    // Si el navegador aún no permite audio (sin gesto del usuario) no encolamos nada
+    if (!c || c.state !== 'running') return;
 
-    const osc = ctx.createOscillator();
-    const gainNode = ctx.createGain();
-
-    osc.connect(gainNode);
-    gainNode.connect(ctx.destination);
+    const t = c.currentTime + delay;
+    const osc = c.createOscillator();
+    const g = c.createGain();
 
     osc.type = type;
-    osc.frequency.setValueAtTime(freq, ctx.currentTime);
+    osc.frequency.setValueAtTime(freq, t);
+    if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
 
-    gainNode.gain.setValueAtTime(0, ctx.currentTime);
-    gainNode.gain.linearRampToValueAtTime(gain, ctx.currentTime + attack);
-    gainNode.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(gain, t + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
 
-    osc.start(ctx.currentTime);
-    osc.stop(ctx.currentTime + duration);
+    osc.connect(g);
+    g.connect(master);
+    osc.start(t);
+    osc.stop(t + dur + 0.02);
   }
 
-  function playChord(freqs, duration = 0.15, type = 'sine', gain = 0.08) {
-    freqs.forEach(f => playTone(f, duration, type, gain));
-  }
-
-  // Sonidos predefinidos
   const SFX = {
-    click() {
-      playTone(880, 0.06, 'sine', 0.08, 0.002, 0.055);
-    },
-    navClick() {
-      playTone(660, 0.09, 'sine', 0.09, 0.003, 0.08);
-      setTimeout(() => playTone(880, 0.07, 'sine', 0.06, 0.002, 0.06), 60);
-    },
-    success() {
-      playTone(523, 0.1, 'sine', 0.10, 0.003, 0.09);
-      setTimeout(() => playTone(659, 0.1, 'sine', 0.09, 0.003, 0.09), 80);
-      setTimeout(() => playTone(784, 0.15, 'sine', 0.10, 0.003, 0.13), 160);
-    },
-    error() {
-      playTone(200, 0.14, 'sawtooth', 0.08, 0.004, 0.12);
-      setTimeout(() => playTone(150, 0.14, 'sawtooth', 0.07, 0.003, 0.12), 100);
-    },
-    delete() {
-      playTone(330, 0.06, 'triangle', 0.08, 0.002, 0.055);
-      setTimeout(() => playTone(220, 0.10, 'triangle', 0.07, 0.003, 0.09), 50);
-    },
-    open() {
-      playTone(440, 0.08, 'sine', 0.07, 0.003, 0.07);
-      setTimeout(() => playTone(550, 0.07, 'sine', 0.06, 0.002, 0.06), 55);
-    },
-    close() {
-      playTone(550, 0.07, 'sine', 0.07, 0.003, 0.06);
-      setTimeout(() => playTone(440, 0.08, 'sine', 0.06, 0.002, 0.07), 55);
-    },
-    toggle() {
-      playTone(660, 0.08, 'triangle', 0.08, 0.002, 0.07);
-    },
-    submit() {
-      playTone(440, 0.1, 'sine', 0.10, 0.003, 0.09);
-      setTimeout(() => playTone(554, 0.1, 'sine', 0.09, 0.003, 0.09), 90);
-      setTimeout(() => playTone(659, 0.14, 'sine', 0.11, 0.003, 0.12), 180);
-    },
-    addRow() {
-      playTone(500, 0.08, 'sine', 0.07, 0.002, 0.07);
-    },
-    theme() {
-      playTone(440, 0.07, 'sine', 0.07, 0.002, 0.06);
-      setTimeout(() => playTone(880, 0.09, 'sine', 0.06, 0.002, 0.08), 70);
-    }
+    click()   { tone(880, 0.06, 'sine', 0.07); },
+    hover()   { tone(1300, 0.035, 'sine', 0.016); },
+    nav()     { tone(660, 0.09, 'sine', 0.08); tone(880, 0.07, 'sine', 0.06, 0.06); },
+    select()  { tone(740, 0.07, 'triangle', 0.07); tone(990, 0.06, 'sine', 0.05, 0.05); },
+    toggle()  { tone(520, 0.05, 'triangle', 0.07); tone(780, 0.07, 'triangle', 0.07, 0.05); },
+    addRow()  { tone(500, 0.08, 'sine', 0.07); tone(750, 0.07, 'sine', 0.05, 0.06); },
+    copy()    { tone(1000, 0.05, 'sine', 0.07); tone(1500, 0.08, 'sine', 0.07, 0.05); },
+    delete()  { tone(420, 0.14, 'triangle', 0.08, 0, 180); },
+    open()    { tone(440, 0.08, 'sine', 0.07); tone(660, 0.09, 'sine', 0.06, 0.06); },
+    close()   { tone(660, 0.07, 'sine', 0.06); tone(440, 0.09, 'sine', 0.06, 0.05); },
+    confirm() { tone(392, 0.1, 'triangle', 0.08); tone(392, 0.12, 'triangle', 0.08, 0.12); },
+    notify()  { tone(990, 0.08, 'sine', 0.05); },
+    success() { [523, 659, 784].forEach((f, i) => tone(f, i === 2 ? 0.16 : 0.1, 'sine', 0.09, i * 0.08)); },
+    error()   { tone(200, 0.14, 'sawtooth', 0.07); tone(150, 0.16, 'sawtooth', 0.06, 0.1); },
+    welcome() { [392, 523, 659, 784].forEach((f, i) => tone(f, 0.18, 'sine', 0.07, i * 0.09)); }
   };
 
-  // Activar contexto de audio al primer gesto del usuario
-  function unlockAudio() {
-    getAudioCtx();
-    document.removeEventListener('pointerdown', unlockAudio, { once: true });
-  }
-  document.addEventListener('pointerdown', unlockAudio, { once: true });
+  // El contexto de audio solo puede arrancar tras un gesto del usuario
+  document.addEventListener('pointerdown', getCtx, { once: true });
 
   // ====================================
-  // BIND DE SONIDOS A ELEMENTOS DEL DOM
+  // SONIDOS POR INTERACCIÓN (delegación, una sola vez)
   // ====================================
+
+  // Orden importa: gana la primera coincidencia. null = sin sonido propio.
+  const CLICK_MAP = [
+    ['.sound-toggle', null],
+    ['.nav-btn', 'nav'],
+    ['#btn-add-item', 'addRow'],
+    ['.btn-copy', 'copy'],
+    ['.btn-delete,.btn-remove-item,.item-delete', 'delete'],
+    ['.btn-toggle-500,.mi-500-btn', 'toggle'],
+    ['.sugerencias > div', 'select'],
+    ['#confirm-cancelar,#edit-cancel', 'close'],
+    ['.custom-select-trigger,.btn-edit-item,.btn-pri,.btn-sec', 'click']
+  ];
+
+  const HOVER_SEL = '.nav-btn,.inventario-card,.miembro-card,.catalogo-item,.item-card';
 
   function bindSounds() {
-    // Delegación global para no romper eventos existentes
+    // capture = true: no depende de stopPropagation en los handlers de la app
     document.addEventListener('click', (e) => {
-      const el = e.target;
-
-      // Botones de navegación
-      if (el.closest('.nav-btn')) { SFX.navClick(); return; }
-
-      // Theme toggle
-      if (el.closest('.theme-toggle')) { SFX.theme(); return; }
-
-      // Botón añadir fila de item
-      if (el.id === 'btn-add-item') { SFX.addRow(); return; }
-
-      // Submit form
-      if (el.closest('#form-registro button[type="submit"]')) { SFX.submit(); return; }
-
-      // Botones de eliminar
-      if (el.closest('.btn-delete') || el.closest('.btn-remove-item') || el.closest('.item-delete')) {
-        SFX.delete(); return;
+      for (const [sel, name] of CLICK_MAP) {
+        if (e.target.closest(sel)) { if (name) SFX[name](); return; }
       }
+    }, true);
 
-      // Toggle 500
-      if (el.closest('.btn-toggle-500') || el.closest('.mi-500-btn')) { SFX.toggle(); return; }
+    // Hover suave, con límite de frecuencia
+    let lastEl = null;
+    let lastT = 0;
+    document.addEventListener('pointerover', (e) => {
+      if (e.pointerType === 'touch') return;
+      const el = e.target.closest(HOVER_SEL);
+      if (!el || el === lastEl) return;
+      lastEl = el;
+      const now = performance.now();
+      if (now - lastT < 70) return;
+      lastT = now;
+      SFX.hover();
+    }, { passive: true });
 
-      // Cerrar modal
-      if (el.closest('.modal-close') || el.closest('#modal-close')) { SFX.close(); return; }
-
-      // Abrir inventario card
-      if (el.closest('.inventario-card') && !el.closest('button')) { SFX.open(); return; }
-
-      // Crear miembro / catálogo
-      if (el.id === 'btn-crear-miembro' || el.id === 'btn-crear-catalogo') { SFX.success(); return; }
-
-      // Editar item
-      if (el.closest('.btn-edit-item')) { SFX.click(); return; }
-
-      // Logout
-      if (el.id === 'btn-logout' || el.id === 'btn-logout-sidebar' || el.closest('.nav-logout')) { SFX.close(); return; }
-
-      // Login
-      if (el.id === 'btn-entrar') { SFX.click(); return; }
-
-      // Custom select trigger (abrir/cerrar dropdown)
-      if (el.closest('.custom-select-trigger')) { SFX.click(); return; }
-
-      // Genérico para botones primarios y secundarios
-      if (el.closest('.btn-pri') || el.closest('.btn-sec')) { SFX.click(); return; }
-
-    }, true); // capture = true para que no interfiera con stopPropagation existente
+    document.addEventListener('pointerout', (e) => {
+      if (lastEl && !lastEl.contains(e.relatedTarget)) lastEl = null;
+    }, { passive: true });
   }
 
-  // Interceptar toasts para añadir sonido según tipo
-  function patchToastSound() {
-    const container = document.getElementById('toasts');
-    if (!container) return;
-
-    const obs = new MutationObserver((mutations) => {
-      mutations.forEach(m => {
-        m.addedNodes.forEach(node => {
-          if (node.nodeType !== 1) return;
-          if (node.classList.contains('error')) { SFX.error(); }
-          else if (node.classList.contains('success')) { SFX.success(); }
-        });
-      });
-    });
-    obs.observe(container, { childList: true });
-  }
-
-  // ====================================
-  // SISTEMA DE TEMAS
-  // ====================================
-
-  function initThemeSystem() {
-    function getSavedTheme() {
-      const saved = localStorage.getItem('theme');
-      if (saved) return saved;
-      return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'dark';
-    }
-
-    function applyTheme(theme) {
-      document.documentElement.setAttribute('data-theme', theme);
-      localStorage.setItem('theme', theme);
-      const toggle = document.querySelector('.theme-toggle');
-      if (toggle) toggle.innerHTML = theme === 'dark' ? '🌙' : '☀️';
-    }
-
-    function toggleTheme() {
-      const current = document.documentElement.getAttribute('data-theme') || 'dark';
-      applyTheme(current === 'dark' ? 'light' : 'dark');
-    }
-
-    document.addEventListener('keydown', (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 't') {
-        e.preventDefault();
-        toggleTheme();
-        SFX.theme();
-      }
-    });
-
-    if (window.matchMedia) {
-      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
-        if (!localStorage.getItem('theme')) applyTheme(e.matches ? 'dark' : 'light');
-      });
-    }
-
-    const theme = getSavedTheme();
-    document.documentElement.setAttribute('data-theme', theme);
-
-    // El botón lo crea app.js; solo aseguramos el ícono
-    const existing = document.querySelector('.theme-toggle');
-    if (existing) existing.innerHTML = theme === 'dark' ? '🌙' : '☀️';
-
-    window.themeManager = {
-      toggle: toggleTheme,
-      set: applyTheme,
-      get: () => document.documentElement.getAttribute('data-theme') || 'dark'
-    };
-  }
-
-  // ====================================
-  // DROPDOWN FIX — z-index y scroll con rueda
-  // ====================================
-
-  function initDropdownFix() {
-    // Asegurar que el scroll con rueda del ratón funcione en los dropdowns
-    // aunque haya stopPropagation en elementos padres
-    document.addEventListener('wheel', (e) => {
-      const dropdown = e.target.closest('.custom-select-wrapper .sugerencias');
-      if (!dropdown) return;
-      // Permitir scroll nativo dentro del dropdown
-      e.stopPropagation();
-    }, { passive: true, capture: true });
-
-    // También touch scroll
-    document.addEventListener('touchmove', (e) => {
-      const dropdown = e.target.closest('.custom-select-wrapper .sugerencias');
-      if (dropdown) {
-        e.stopPropagation();
-      }
-    }, { passive: true, capture: true });
-
-    // Cerrar dropdown con Escape
-    document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape') return;
-      document.querySelectorAll('.custom-select-wrapper.open').forEach(w => {
-        w.classList.remove('open');
-        const l = w.querySelector('.sugerencias');
-        if (l) l.classList.remove('active');
-      });
-    });
-
-    // Cerrar al click fuera
-    document.addEventListener('click', (e) => {
-      document.querySelectorAll('.custom-select-wrapper.open').forEach(w => {
-        if (!w.contains(e.target)) {
-          w.classList.remove('open');
-          const l = w.querySelector('.sugerencias');
-          if (l) l.classList.remove('active');
+  // Sonido según el tipo de aviso (error / éxito / info)
+  function watchToasts() {
+    const box = document.getElementById('toasts');
+    if (!box) return;
+    new MutationObserver((list) => {
+      for (const m of list) {
+        for (const n of m.addedNodes) {
+          if (n.nodeType !== 1) continue;
+          if (n.classList.contains('error')) SFX.error();
+          else if (n.classList.contains('success')) SFX.success();
+          else SFX.notify();
         }
-      });
-    });
+      }
+    }).observe(box, { childList: true });
+  }
 
-    // Observer para elevar z-index de item-rows con dropdown abierto
-    const observer = new MutationObserver((mutations) => {
-      mutations.forEach(m => {
-        if (m.type !== 'attributes') return;
-        const wrapper = m.target;
-        if (!wrapper.classList.contains('custom-select-wrapper')) return;
-        const isOpen = wrapper.classList.contains('open');
-        const row = wrapper.closest('.item-row');
-        const section = wrapper.closest('.form-section');
-        if (row) row.style.zIndex = isOpen ? '10000' : '';
-        if (section) section.style.zIndex = isOpen ? '9998' : '';
-      });
-    });
-
-    function observeWrappers() {
-      document.querySelectorAll('.custom-select-wrapper').forEach(w => {
-        observer.observe(w, { attributes: true, attributeFilter: ['class'] });
-      });
-    }
-    observeWrappers();
-
-    // Volver a observar cuando se añadan nuevas filas
-    const bodyObserver = new MutationObserver(() => observeWrappers());
-    const itemsContainer = document.getElementById('contenedor-items');
-    if (itemsContainer) bodyObserver.observe(itemsContainer, { childList: true });
+  // Sonido al mostrar/ocultar un elemento (cubre Escape, clic fuera, sesión caducada…)
+  function watchHidden(id, onShow, onHide) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    let wasHidden = el.hidden;
+    new MutationObserver(() => {
+      if (el.hidden === wasHidden) return;
+      wasHidden = el.hidden;
+      const cb = wasHidden ? onHide : onShow;
+      if (cb) cb();
+    }).observe(el, { attributes: true, attributeFilter: ['hidden'] });
   }
 
   // ====================================
-  // EFECTOS VARIOS
+  // BOTONES FLOTANTES
   // ====================================
 
-  function initEffects() {
-    // Scroll to top button
-    const scrollBtn = document.createElement('button');
-    scrollBtn.className = 'scroll-to-top';
-    scrollBtn.innerHTML = '↑';
-    scrollBtn.title = 'Volver arriba';
-    scrollBtn.style.display = 'none';
-    document.body.appendChild(scrollBtn);
+  function initSoundToggle() {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sound-toggle';
 
-    scrollBtn.addEventListener('click', () => {
+    const paint = () => {
+      btn.textContent = muted ? '🔇' : '🔊';
+      btn.title = muted ? 'Activar sonidos' : 'Silenciar sonidos';
+      btn.setAttribute('aria-label', btn.title);
+    };
+
+    btn.addEventListener('click', () => {
+      muted = !muted;
+      try { localStorage.setItem(SOUND_KEY, muted ? 'off' : 'on'); } catch { }
+      paint();
+      if (!muted) SFX.click();
+    });
+
+    paint();
+    document.body.appendChild(btn);
+  }
+
+  function initScrollTop() {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'scroll-to-top';
+    btn.textContent = '↑';
+    btn.title = 'Volver arriba';
+    btn.setAttribute('aria-label', 'Volver arriba');
+    btn.addEventListener('click', () => {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       SFX.click();
     });
+    document.body.appendChild(btn);
 
+    let ticking = false;
     window.addEventListener('scroll', () => {
-      scrollBtn.style.display = window.scrollY > 400 ? 'flex' : 'none';
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(() => {
+        btn.classList.toggle('visible', window.scrollY > 400);
+        ticking = false;
+      });
+    }, { passive: true });
+  }
+
+  // ====================================
+  // CONTADOR ANIMADO DEL TOTAL A PAGAR
+  // ====================================
+
+  function initCountUp() {
+    const el = document.getElementById('total-pagar');
+    if (!el) return;
+
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const parse = (s) => Number(String(s).replace(/\D/g, '')) || 0;
+    const fmt = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ' $';
+    const opts = { childList: true, characterData: true, subtree: true };
+
+    let shown = parse(el.textContent);
+    let raf = 0;
+
+    // Escribir sin disparar de nuevo el observer
+    const write = (txt) => { obs.disconnect(); el.textContent = txt; obs.observe(el, opts); };
+
+    const obs = new MutationObserver(() => {
+      const target = parse(el.textContent);
+      if (target === shown) return;
+      if (reduce) { shown = target; return; }
+
+      cancelAnimationFrame(raf);
+      const from = shown;
+      const t0 = performance.now();
+      const dur = 700;
+      write(fmt(from)); // evita el parpadeo del valor final
+
+      const step = (now) => {
+        const p = Math.min((now - t0) / dur, 1);
+        shown = from + (target - from) * (1 - Math.pow(1 - p, 3)); // easeOutCubic
+        write(fmt(shown));
+        if (p < 1) raf = requestAnimationFrame(step);
+        else shown = target;
+      };
+      raf = requestAnimationFrame(step);
     });
 
-    // Exponer SFX globalmente por si app.js quiere usarlo
-    window.SFX = SFX;
+    obs.observe(el, opts);
   }
 
   // ====================================
@@ -332,14 +254,19 @@
   // ====================================
 
   function init() {
-    initThemeSystem();
-    bindSounds();
-    initEffects();
+    try { localStorage.removeItem('theme'); } catch { } // resto del antiguo selector de tema
 
-    setTimeout(() => {
-      initDropdownFix();
-      patchToastSound();
-    }, 600);
+    initSoundToggle();
+    initScrollTop();
+    initCountUp();
+    bindSounds();
+    watchToasts();
+
+    watchHidden('modal-inventario', SFX.open, SFX.close);
+    watchHidden('modal-confirm', SFX.confirm, null);
+    watchHidden('seccion-dashboard', SFX.welcome, SFX.close);
+
+    window.SFX = SFX;
   }
 
   if (document.readyState === 'loading') {
