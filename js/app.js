@@ -11,13 +11,19 @@ import {
   getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, getIdToken
 } from 'https://www.gstatic.com/firebasejs/9.22.2/firebase-auth.js';
 
-// INIT
+// =====================================================
+// CONFIG E INICIO
+// =====================================================
 const WORKER_URL = 'https://inventario-lm-worker.ggoldenhhands.workers.dev/';
+const TX_LIMIT = 50; // transacciones que se cargan por inventario
+
 const app = initializeApp(FIREBASE_CONFIG);
 const db = getFirestore(app);
 const auth = getAuth(app);
 
-// DOM helpers
+// =====================================================
+// DOM Y ESTADO
+// =====================================================
 const byId = id => document.getElementById(id);
 const seccionLogin = byId('seccion-login');
 const seccionDashboard = byId('seccion-dashboard');
@@ -30,23 +36,24 @@ const buscarMiembroInput = byId('buscar-miembro');
 const sugerenciasMiembro = byId('sugerencias-miembro');
 const listaCatalogoEl = byId('lista-catalogo');
 
-// estado
 let ranks = {};
 let catalogo = [];
 let membersLocal = [];
 let inventoriesLocal = {};
+let adminNameCache = null;
 
-// unsub helpers
 let unsubscribeFns = [];
 let isWatching = false;
 const addUnsub = fn => typeof fn === 'function' && unsubscribeFns.push(fn);
 const unsubscribeAll = () => { unsubscribeFns.forEach(f => { try { f(); } catch { } }); unsubscribeFns = []; isWatching = false; };
 
-// ------------------ Utilidades ------------------
+// =====================================================
+// UTILIDADES
+// =====================================================
 const escapeHtml = str => str == null ? '' : String(str)
   .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#039;');
 
-// Los avisos de confirmación se marcan como "éxito" automáticamente por su texto
+// si el mensaje suena a "hecho", el toast sale en verde
 const SUCCESS_RE = /guardad|cread|agregad|actualizad|eliminad|vaciad|iniciada|cerrada|copiad|activad/i;
 const toast = (msg, type = 'info', timeout = 2500) => {
   const container = byId('toasts') || document.body;
@@ -97,24 +104,6 @@ const getRankClass = rankId => {
   return nivel ? `rango-${nivel}` : '';
 };
 
-// ---------- Cálculo de porcentaje efectivo ----------
-/**
- * Porcentaje efectivo de un item: si el rango da más que el % fijo del item, gana el rango.
- * @param {number|null} itemFixedPct - % fijo del item (0-1) o null
- * @param {number} rankPct - % del rango (0-1)
- */
-const calculateEffectivePercentage = (itemFixedPct, rankPct) => {
-  if (itemFixedPct === null || typeof itemFixedPct !== 'number') return rankPct;
-  return rankPct > itemFixedPct ? rankPct : itemFixedPct;
-};
-
-/** Porcentaje de un miembro considerando las 500 aportaciones (0-1). */
-const getMemberRankPercentage = (member, rankData) => {
-  if (!rankData) return 0;
-  if (member.tiene500 && typeof rankData.pct500 === 'number') return rankData.pct500;
-  return typeof rankData.pct === 'number' ? rankData.pct : 0;
-};
-
 const createDebounce = (fn, delay = 300) => {
   let timeout;
   return function (...args) {
@@ -123,7 +112,7 @@ const createDebounce = (fn, delay = 300) => {
   };
 };
 
-/** "Nombre Apellido #HASH" -> { nombre: "Nombre_Apellido", hash: "HASH" } */
+// "Nombre Apellido #HASH" -> { nombre: "Nombre_Apellido", hash: "HASH" }
 const parseNombreHash = (raw) => {
   const s = String(raw || '').trim();
   const m = s.match(/#\s*([A-Za-z0-9]+)/);
@@ -134,7 +123,95 @@ const parseNombreHash = (raw) => {
   };
 };
 
-// ---------- Navegación ----------
+// =====================================================
+// CÁLCULO DE VALORES
+// =====================================================
+// Si el % del rango supera al % fijo del objeto, gana el del rango (valores 0-1)
+const calculateEffectivePercentage = (itemFixedPct, rankPct) => {
+  if (itemFixedPct === null || typeof itemFixedPct !== 'number') return rankPct;
+  return rankPct > itemFixedPct ? rankPct : itemFixedPct;
+};
+
+// % del miembro, teniendo en cuenta las 500 aportaciones
+const getMemberRankPercentage = (member, rankData) => {
+  if (!rankData) return 0;
+  if (member.tiene500 && typeof rankData.pct500 === 'number') return rankData.pct500;
+  return typeof rankData.pct === 'number' ? rankData.pct : 0;
+};
+
+const valorUnitario = (member, item) => {
+  const pctItem = typeof item.pct === 'number' ? item.pct : null;
+  const pctRank = getMemberRankPercentage(member, ranks[member.rankId]);
+  return Math.round((item.valorBase || 0) * calculateEffectivePercentage(pctItem, pctRank));
+};
+
+// =====================================================
+// TRANSACCIONES
+// =====================================================
+const getAdminName = async () => {
+  const u = auth.currentUser;
+  if (adminNameCache?.uid === u.uid) return adminNameCache.name;
+  let name = u.email || u.uid;
+  try {
+    const s = await getDoc(doc(db, 'admins', u.uid));
+    if (s.exists() && s.data().displayName) name = s.data().displayName;
+  } catch { }
+  adminNameCache = { uid: u.uid, name };
+  return name;
+};
+
+// type: 'add' | 'remove' | 'clear'
+const logTransaction = async (memberId, type, items, total, extra = {}) => {
+  try {
+    await addDoc(collection(db, 'profiles', memberId, 'transactions'), {
+      type,
+      items: items.map(i => ({ nombre: i.nombre, qty: i.qty })),
+      total: Math.round(total) || 0,
+      authorId: auth.currentUser.uid,
+      authorName: await getAdminName(),
+      createdAt: serverTimestamp(),
+      ...extra
+    });
+  } catch (err) {
+    console.error('logTransaction:', err);
+    toast('Aviso: no se pudo guardar la transacción', 'error');
+  }
+};
+
+const formatUTC = (ts) => {
+  const d = ts?.toDate ? ts.toDate() : null;
+  if (!d) return '—';
+  const p = n => String(n).padStart(2, '0');
+  return `${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)}/${d.getUTCFullYear()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())} UTC`;
+};
+
+const TX_META = {
+  add: { text: 'añadió', cls: 'tx-add', sign: '+' },
+  remove: { text: 'eliminó', cls: 'tx-remove', sign: '−' },
+  clear: { text: 'vació el inventario', cls: 'tx-clear', sign: '−' }
+};
+
+const renderTransacciones = (txs) => {
+  if (!txs.length) return '<p class="sub">Sin transacciones registradas</p>';
+  return txs.map(t => {
+    const m = TX_META[t.type] || TX_META.add;
+    const act = t.actividad ? ` <span class="small">· ${escapeHtml(t.actividad)}</span>` : '';
+    const items = (t.items || []).map(i => `<span class="tx-item">${escapeHtml(i.qty)}× ${escapeHtml(i.nombre)}</span>`).join('');
+    return `
+      <div class="tx-row ${m.cls}">
+        <div class="tx-head">
+          <span class="tx-time">${formatUTC(t.createdAt)}</span>
+          <span class="tx-text"><strong>${escapeHtml(t.authorName)}</strong> ${m.text}${act}</span>
+          <span class="tx-total">${m.sign}${formatNumber(t.total)} $</span>
+        </div>
+        <div class="tx-items">${items}</div>
+      </div>`;
+  }).join('');
+};
+
+// =====================================================
+// NAVEGACIÓN
+// =====================================================
 function switchToView(viewName) {
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.view === viewName));
   document.querySelectorAll('.view').forEach(v => {
@@ -143,13 +220,13 @@ function switchToView(viewName) {
     v.classList.toggle('active', shouldShow);
     v.hidden = !shouldShow;
     if (shouldShow && !wasActive) {
-      v.classList.add('fresh'); // activa la entrada escalonada de tarjetas
+      v.classList.add('fresh'); // dispara la entrada escalonada de las tarjetas
       setTimeout(() => v.classList.remove('fresh'), 900);
     }
   });
 }
 
-// Delegación: funciona aunque los botones se creen después
+// delegado en document para que funcione aunque los botones se creen después
 document.addEventListener('click', (e) => {
   const btn = e.target.closest('.nav-btn');
   if (!btn) return;
@@ -159,7 +236,9 @@ document.addEventListener('click', (e) => {
   switchToView(view);
 });
 
-// ------------------ Auth ------------------
+// =====================================================
+// AUTH
+// =====================================================
 btnEntrar?.addEventListener('click', async () => {
   const email = (byId('email')?.value || '').trim();
   const pass = (byId('password')?.value || '').trim();
@@ -191,7 +270,9 @@ onAuthStateChanged(auth, async user => {
   }
 });
 
-// ------------------ Carga inicial ------------------
+// =====================================================
+// CARGA DE DATOS
+// =====================================================
 async function cargarDatosIniciales() {
   const [rSnap, iSnap, pSnap, invSnap] = await Promise.all([
     getDocs(collection(db, 'ranks')),
@@ -216,8 +297,8 @@ async function cargarDatosIniciales() {
   renderInventariosGrid('');
 }
 
-// ------------------ Render por lotes ------------------
-// Un solo repintado por frame y respetando los filtros activos.
+// los snapshots pueden llegar varios seguidos: agrupo y repinto una sola vez por frame
+// respetando lo que haya escrito en los filtros
 const getFilter = id => (byId(id)?.value || '').trim();
 const dirty = new Set();
 let flushQueued = false;
@@ -237,7 +318,6 @@ function markDirty(...keys) {
   });
 }
 
-// ------------------ Realtime ------------------
 function watchCollectionsRealtime() {
   if (isWatching || !auth.currentUser) return;
   isWatching = true;
@@ -269,7 +349,9 @@ function watchCollectionsRealtime() {
   }));
 }
 
-// ------------------ Select personalizado ------------------
+// =====================================================
+// SELECT PERSONALIZADO
+// =====================================================
 function createCustomSelectFromNative(selectEl) {
   if (!selectEl) return;
   const next = selectEl.nextElementSibling;
@@ -300,6 +382,7 @@ function createCustomSelectFromNative(selectEl) {
 
   const list = document.createElement('div'); list.className = 'sugerencias';
 
+  // solo el select de objetos lleva buscador
   let searchInput = null;
   if (selectEl.classList.contains('sel-item')) {
     searchInput = document.createElement('input');
@@ -339,10 +422,10 @@ function createCustomSelectFromNative(selectEl) {
   selectEl.parentNode.insertBefore(wrapper, selectEl.nextSibling);
   wrapper.appendChild(trigger); wrapper.appendChild(list);
 
-  // abrir/cerrar; cierra los demás selects abiertos
   trigger.addEventListener('click', ev => {
     ev.stopPropagation();
 
+    // cierro los demás que estén abiertos
     document.querySelectorAll('.custom-select-wrapper.open').forEach(w => {
       if (w !== wrapper) {
         w.classList.remove('open');
@@ -356,7 +439,7 @@ function createCustomSelectFromNative(selectEl) {
     if (now && searchInput) { searchInput.focus(); searchInput.select(); }
   });
 
-  // actualizar visual al cambiar desde código
+  // si cambia el valor desde código, se refleja en el trigger
   selectEl.addEventListener('change', () => {
     const cur = selectEl.options[selectEl.selectedIndex];
     textSpan.textContent = cur ? cur.text : (placeholderOpt ? placeholderOpt.text : '-- selecciona --');
@@ -380,7 +463,28 @@ function createCustomSelectFromNative(selectEl) {
   }
 }
 
-// ------------------ Items UI ------------------
+// cerrar los selects al hacer clic fuera o con Escape
+document.addEventListener('click', (e) => {
+  document.querySelectorAll('.custom-select-wrapper.open').forEach(w => {
+    if (!w.contains(e.target)) {
+      w.classList.remove('open');
+      w.querySelector('.sugerencias')?.classList.remove('active');
+    }
+  });
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    document.querySelectorAll('.custom-select-wrapper.open').forEach(w => {
+      w.classList.remove('open');
+      w.querySelector('.sugerencias')?.classList.remove('active');
+    });
+  }
+});
+
+// =====================================================
+// FORMULARIO DE LOOT
+// =====================================================
 function addItemRow() {
   if (!contenedorItems) return;
   const row = document.createElement('div'); row.className = 'item-row';
@@ -411,10 +515,10 @@ function addItemRow() {
 
 byId('btn-add-item')?.addEventListener('click', addItemRow);
 
-// ------------------ Enviar registro ------------------
 byId('form-registro')?.addEventListener('submit', async (e) => {
   e.preventDefault();
 
+  // busco el miembro: primero por el id elegido en las sugerencias, si no por lo escrito
   const chosenId = buscarMiembroInput?.dataset?.id;
   let member = null;
 
@@ -461,6 +565,7 @@ byId('form-registro')?.addEventListener('submit', async (e) => {
       processed: false
     });
 
+    // sumo las cantidades al inventario (o creo la entrada si no existe)
     for (const it of items) {
       const q2 = query(collection(db, 'inventories'), where('userId', '==', member.id), where('itemId', '==', it.itemId));
       const snap = await getDocs(q2);
@@ -473,7 +578,7 @@ byId('form-registro')?.addEventListener('submit', async (e) => {
       }
     }
 
-    // resumen con la lógica de porcentaje efectivo
+    // valor total de la tanda con el % que le toca a este miembro
     let totalValor = 0; const lootParts = [];
     const pctRank = getMemberRankPercentage(member, ranks[member.rankId] || {});
     for (const it of items) {
@@ -482,19 +587,15 @@ byId('form-registro')?.addEventListener('submit', async (e) => {
       lootParts.push(`${it.nombre} x${it.qty}`);
     }
 
-    // aviso al worker (Discord)
-    try {
-      let authorName = auth.currentUser.email || auth.currentUser.uid;
-      try {
-        const admSnap = await getDoc(doc(db, 'admins', auth.currentUser.uid));
-        if (admSnap.exists() && admSnap.data().displayName) authorName = admSnap.data().displayName;
-      } catch { }
+    await logTransaction(member.id, 'add', items, totalValor, { actividad });
 
+    // aviso al worker para que lo publique en Discord
+    try {
       const payload = {
         registryId: registryRef.id,
         authorId: auth.currentUser.uid,
         authorEmail: auth.currentUser.email,
-        authorName,
+        authorName: await getAdminName(),
         memberId: member.id,
         memberName: member.displayName || member.username || member.id,
         activity: actividad,
@@ -532,7 +633,7 @@ byId('form-registro')?.addEventListener('submit', async (e) => {
       console.error('Error en la sección de envío al worker:', errOuter);
     }
 
-    // limpiar formulario
+    // dejo el formulario limpio
     if (contenedorItems) contenedorItems.innerHTML = '';
     addItemRow();
 
@@ -559,7 +660,113 @@ byId('form-registro')?.addEventListener('submit', async (e) => {
   }
 });
 
-// ---------- Editar item del catálogo ----------
+// sugerencias del buscador de miembro
+function showMemberSuggestions(q) {
+  if (!sugerenciasMiembro) return;
+  sugerenciasMiembro.innerHTML = '';
+  if (!q) { if (buscarMiembroInput) buscarMiembroInput.dataset.id = ''; sugerenciasMiembro.classList.remove('active'); return; }
+  const matches = membersLocal.filter(m => (m.displayName || m.username || '').toLowerCase().includes(q)).slice(0, 8);
+  if (!matches.length) { if (buscarMiembroInput) buscarMiembroInput.dataset.id = ''; sugerenciasMiembro.classList.remove('active'); return; }
+  matches.forEach(m => {
+    const div = document.createElement('div'); div.textContent = m.displayName || m.username; div.tabIndex = 0;
+    div.addEventListener('click', () => {
+      buscarMiembroInput.value = m.displayName || m.username;
+      buscarMiembroInput.dataset.id = m.id;
+      sugerenciasMiembro.classList.remove('active');
+      sugerenciasMiembro.innerHTML = '';
+    });
+    div.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') div.click(); });
+    sugerenciasMiembro.appendChild(div);
+  });
+  sugerenciasMiembro.classList.add('active');
+}
+
+const debouncedShowMemberSuggestions = createDebounce(showMemberSuggestions, 150);
+
+buscarMiembroInput?.addEventListener('input', (e) => {
+  const q = (e.target.value || '').trim().toLowerCase();
+  // si editan el nombre ya elegido, suelto el id
+  if (buscarMiembroInput.dataset.id) {
+    const sel = membersLocal.find(m => m.id === buscarMiembroInput.dataset.id);
+    if (!sel || ((sel.displayName || sel.username || '').toLowerCase() !== (e.target.value || '').toLowerCase())) buscarMiembroInput.dataset.id = '';
+  }
+  debouncedShowMemberSuggestions(q);
+});
+
+document.addEventListener('click', (e) => {
+  const target = e.target;
+  if (target === buscarMiembroInput || (sugerenciasMiembro && sugerenciasMiembro.contains(target))) return;
+  if (sugerenciasMiembro) sugerenciasMiembro.classList.remove('active');
+});
+
+// =====================================================
+// CATÁLOGO
+// =====================================================
+function renderCatalogo() {
+  const lista = listaCatalogoEl || byId('lista-catalogo');
+  if (!lista) return;
+
+  lista.innerHTML = '';
+  if (!catalogo.length) {
+    lista.innerHTML = '<p class="sub">No hay items en el catálogo</p>';
+    return;
+  }
+
+  catalogo.forEach(c => {
+    const el = document.createElement('div');
+    el.className = 'catalogo-item';
+
+    const pagable = (c.pagable === false) ? ' • No pagable' : '';
+    const valorFmt = formatNumber(Number(c.valorBase || 0));
+    const pctBadge = (typeof c.pct === 'number')
+      ? `<span class="pct-badge" title="Porcentaje fijo del item">${Math.round(c.pct * 100)}%</span>`
+      : '';
+
+    const fileName = c.imagen ? String(c.imagen) : 'default.png';
+    const imageUrl = `./images/${encodeURIComponent(fileName)}`;
+
+    el.innerHTML = `
+      <div class="catalogo-main">
+        <div class="catalogo-image">
+          <img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(c.nombre)}" loading="lazy" />
+        </div>
+
+        <div class="catalogo-text">
+          <div class="catalogo-title">
+            <strong>${escapeHtml(c.nombre)}</strong>
+            ${pctBadge}
+          </div>
+          <div class="small">Valor por: ${valorFmt}${pagable}</div>
+        </div>
+      </div>
+
+      <div class="catalogo-actions">
+        <span class="value-badge" title="Valor del item">${valorFmt} $</span>
+        <button class="btn-edit-item" data-id="${escapeHtml(c.id)}" title="Editar">✏️</button>
+        <button class="btn-delete" data-id="${escapeHtml(c.id)}">🗑️</button>
+      </div>
+    `;
+
+    el.querySelector('.btn-edit-item')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      mostrarEditarItem(c);
+    });
+
+    el.querySelector('.btn-delete')?.addEventListener('click', async () => {
+      if (!(await confirmDialog('¿Borrar objeto del catálogo?'))) return;
+      try {
+        await deleteDoc(doc(db, 'items', c.id));
+        toast('Objeto eliminado');
+      } catch (err) {
+        console.error(err);
+        toast('Error borrando item: ' + (err.message || err), 'error');
+      }
+    });
+
+    lista.appendChild(el);
+  });
+}
+
 function mostrarEditarItem(item) {
   const modalContainer = document.createElement('div');
   modalContainer.className = 'modal-overlay edit-overlay';
@@ -633,7 +840,41 @@ function mostrarEditarItem(item) {
   });
 }
 
-// ------------------ Renders ------------------
+byId('btn-crear-catalogo')?.addEventListener('click', async () => {
+  const nombre = (byId('cat-nombre')?.value || '').trim();
+  const valor = Number(byId('cat-valor')?.value) || 0;
+  const pagable = byId('cat-pagable')?.checked ?? true;
+  const pctInput = (byId('cat-pct')?.value || '').trim();
+  const imagen = (byId('cat-imagen')?.value || '').trim() || null;
+
+  if (!nombre || valor <= 0) return toast('Nombre y valor válidos requeridos', 'error');
+
+  const itemId = nombre.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-_]/g, '');
+
+  let pct = null;
+  if (pctInput !== '') {
+    const n = Number(pctInput);
+    if (isNaN(n) || n < 0 || n > 100) return toast('Porcentaje inválido (0-100)', 'error');
+    pct = n / 100;
+  }
+
+  const docData = { nombre, valorBase: valor, pagable, pct };
+  if (imagen) docData.imagen = imagen;
+
+  try {
+    await setDoc(doc(db, 'items', itemId), docData);
+    toast('Objeto agregado al catálogo');
+    ['cat-nombre', 'cat-valor', 'cat-pct', 'cat-imagen'].forEach(id => { const el = byId(id); if (el) el.value = ''; });
+    if (byId('cat-pagable')) byId('cat-pagable').checked = true;
+  } catch (err) {
+    console.error(err);
+    toast('Error creando item: ' + (err.message || err), 'error');
+  }
+});
+
+// =====================================================
+// MIEMBROS
+// =====================================================
 function renderSelectRangos() {
   const sel = byId('mi-rango'); if (!sel) return;
   const prev = sel.value;
@@ -641,71 +882,6 @@ function renderSelectRangos() {
   sel.innerHTML = '<option value="">-- Selecciona un rango --</option>' + rankEntries.map(r => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.id)}</option>`).join('');
   if (prev && ranks[prev]) sel.value = prev;
   createCustomSelectFromNative(sel);
-}
-
-function renderCatalogo() {
-  const lista = listaCatalogoEl || byId('lista-catalogo');
-  if (!lista) return;
-
-  lista.innerHTML = '';
-  if (!catalogo.length) {
-    lista.innerHTML = '<p class="sub">No hay items en el catálogo</p>';
-    return;
-  }
-
-  catalogo.forEach(c => {
-    const el = document.createElement('div');
-    el.className = 'catalogo-item';
-
-    const pagable = (c.pagable === false) ? ' • No pagable' : '';
-    const valorFmt = formatNumber(Number(c.valorBase || 0));
-    const pctBadge = (typeof c.pct === 'number')
-      ? `<span class="pct-badge" title="Porcentaje fijo del item">${Math.round(c.pct * 100)}%</span>`
-      : '';
-
-    const fileName = c.imagen ? String(c.imagen) : 'default.png';
-    const imageUrl = `./images/${encodeURIComponent(fileName)}`;
-
-    el.innerHTML = `
-      <div class="catalogo-main">
-        <div class="catalogo-image">
-          <img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(c.nombre)}" loading="lazy" />
-        </div>
-
-        <div class="catalogo-text">
-          <div class="catalogo-title">
-            <strong>${escapeHtml(c.nombre)}</strong>
-            ${pctBadge}
-          </div>
-          <div class="small">Valor por: ${valorFmt}${pagable}</div>
-        </div>
-      </div>
-
-      <div class="catalogo-actions">
-        <span class="value-badge" title="Valor del item">${valorFmt} $</span>
-        <button class="btn-edit-item" data-id="${escapeHtml(c.id)}" title="Editar">✏️</button>
-        <button class="btn-delete" data-id="${escapeHtml(c.id)}">🗑️</button>
-      </div>
-    `;
-
-    el.querySelector('.btn-edit-item')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      mostrarEditarItem(c);
-    });
-
-    el.querySelector('.btn-delete')?.addEventListener('click', async () => {
-      if (!(await confirmDialog('¿Borrar objeto del catálogo?'))) return;
-      try {
-        await deleteDoc(doc(db, 'items', c.id));
-        toast('Objeto eliminado');
-      } catch (err) {
-        console.error(err);
-        toast('Error borrando item: ' + (err.message || err), 'error');
-      }
-    });
-
-    lista.appendChild(el);
-  });
 }
 
 function renderMiembros(filter = '') {
@@ -723,12 +899,94 @@ function renderMiembros(filter = '') {
   filtered.forEach(m => grid.appendChild(createMemberCard(m)));
 }
 
-const valorUnitario = (member, item) => {
-  const pctItem = typeof item.pct === 'number' ? item.pct : null;
-  const pctRank = getMemberRankPercentage(member, ranks[member.rankId]);
-  return Math.round((item.valorBase || 0) * calculateEffectivePercentage(pctItem, pctRank));
-};
+function createMemberCard(member) {
+  const name = (member.displayName || member.username || member.id || '').toString();
+  const rankName = member.rankId || '—';
 
+  const card = document.createElement('div');
+  card.className = 'miembro-card';
+  card.innerHTML = `
+    <div class="miembro-info">
+      <strong title="${escapeHtml(name)}">${escapeHtml(name)}</strong>
+      <span class="rango-badge ${getRankClass(rankName)}" aria-label="Rango ${escapeHtml(rankName)}">${escapeHtml(rankName)}</span>
+    </div>
+    <div class="miembro-actions">
+      <button class="btn-toggle-500${member.tiene500 ? ' active' : ''}" data-id="${escapeHtml(member.id)}" title="Toggle 500">${member.tiene500 ? '🎖️ 500' : '❌ 500'}</button>
+      <button class="btn-delete miembro-delete" data-id="${escapeHtml(member.id)}" title="Eliminar miembro">🗑️</button>
+    </div>
+  `;
+
+  card.querySelector('.miembro-delete')?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const id = member.id;
+    if (!(await confirmDialog('Se borrarán su perfil, su inventario, sus transacciones y los registros asociados.', `¿Eliminar a "${member.displayName || member.username || id}"?`))) return;
+    try {
+      // las subcolecciones no se borran con el perfil, hay que quitarlas a mano
+      const [invSnap, regSnap, txSnap] = await Promise.all([
+        getDocs(query(collection(db, 'inventories'), where('userId', '==', id))),
+        getDocs(query(collection(db, 'registries'), where('memberId', '==', id))),
+        getDocs(collection(db, 'profiles', id, 'transactions'))
+      ]);
+      await Promise.all([...invSnap.docs, ...regSnap.docs, ...txSnap.docs].map(d => deleteDoc(d.ref)));
+      await deleteDoc(doc(db, 'profiles', id));
+
+      membersLocal = membersLocal.filter(m => m.id !== id);
+      delete inventoriesLocal[id];
+      markDirty('miembros', 'inventarios');
+      toast('Miembro eliminado correctamente', 'info', 2000);
+    } catch (err) {
+      console.error('Error eliminando miembro:', err);
+      toast('Error al eliminar miembro: ' + (err.message || err), 'error');
+    }
+  });
+
+  // el botón cambia al instante y se revierte si falla el guardado
+  const btnToggle = card.querySelector('.btn-toggle-500');
+  btnToggle?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const memberLocal = membersLocal.find(m => m.id === member.id) || member;
+    const current = !!memberLocal.tiene500;
+    const next = !current;
+
+    btnToggle.textContent = next ? '🎖️ 500' : '❌ 500';
+    btnToggle.classList.toggle('active', next);
+
+    try {
+      await updateDoc(doc(db, 'profiles', member.id), { tiene500: next });
+      memberLocal.tiene500 = next;
+      toast(`500 aportaciones ${next ? 'activadas' : 'desactivadas'}`, 'info', 1400);
+    } catch (err) {
+      btnToggle.textContent = current ? '🎖️ 500' : '❌ 500';
+      btnToggle.classList.toggle('active', current);
+      console.error('Error toggling tiene500:', err);
+      toast('Error actualizando (500): ' + (err.message || err), 'error');
+    }
+  });
+
+  return card;
+}
+
+byId('btn-crear-miembro')?.addEventListener('click', async () => {
+  const nombre = (byId('mi-nombre')?.value || '').trim();
+  if (!nombre) return toast('Nombre obligatorio', 'error');
+
+  const id = nombre.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-_]/g, '');
+  const rango = byId('mi-rango')?.value || '';
+  const tiene500 = byId('mi-500')?.checked || false;
+
+  try {
+    await setDoc(doc(db, 'profiles', id), { displayName: nombre, username: id, rankId: rango, tiene500 });
+    toast('Miembro creado: ' + nombre);
+    byId('mi-nombre').value = '';
+  } catch (err) {
+    console.error(err);
+    toast('Error creando miembro: ' + (err.message || err), 'error');
+  }
+});
+
+// =====================================================
+// INVENTARIOS
+// =====================================================
 function renderTotalPagar() {
   const el = byId('total-pagar'); if (!el) return;
   const catMap = new Map(catalogo.map(c => [c.id, c]));
@@ -776,112 +1034,16 @@ function renderInventariosGrid(filter = '') {
   if (!shown) grid.innerHTML = '<p class="sub">Ningún miembro tiene items en su inventario</p>';
 }
 
-// ------------------ Member card ------------------
-function createMemberCard(member) {
-  const name = (member.displayName || member.username || member.id || '').toString();
-  const rankName = member.rankId || '—';
+// filtros de búsqueda (cada uno afecta solo a su lista)
+const debouncedRenderMiembros = createDebounce((q) => renderMiembros(q), 200);
+const debouncedRenderInventarios = createDebounce((q) => renderInventariosGrid(q), 200);
 
-  const card = document.createElement('div');
-  card.className = 'miembro-card';
-  card.innerHTML = `
-    <div class="miembro-info">
-      <strong title="${escapeHtml(name)}">${escapeHtml(name)}</strong>
-      <span class="rango-badge ${getRankClass(rankName)}" aria-label="Rango ${escapeHtml(rankName)}">${escapeHtml(rankName)}</span>
-    </div>
-    <div class="miembro-actions">
-      <button class="btn-toggle-500${member.tiene500 ? ' active' : ''}" data-id="${escapeHtml(member.id)}" title="Toggle 500">${member.tiene500 ? '🎖️ 500' : '❌ 500'}</button>
-      <button class="btn-delete miembro-delete" data-id="${escapeHtml(member.id)}" title="Eliminar miembro">🗑️</button>
-    </div>
-  `;
+byId('filtro-miembros')?.addEventListener('input', (e) => debouncedRenderMiembros((e.target.value || '').trim()));
+byId('buscador-inventario')?.addEventListener('input', (e) => debouncedRenderInventarios((e.target.value || '').trim()));
 
-  // Eliminar miembro
-  card.querySelector('.miembro-delete')?.addEventListener('click', async (e) => {
-    e.stopPropagation();
-    const id = member.id;
-    if (!(await confirmDialog('Se borrarán su perfil, su inventario y los registros asociados.', `¿Eliminar a "${member.displayName || member.username || id}"?`))) return;
-    try {
-      const [invSnap, regSnap] = await Promise.all([
-        getDocs(query(collection(db, 'inventories'), where('userId', '==', id))),
-        getDocs(query(collection(db, 'registries'), where('memberId', '==', id)))
-      ]);
-      await Promise.all([...invSnap.docs, ...regSnap.docs].map(d => deleteDoc(d.ref)));
-      await deleteDoc(doc(db, 'profiles', id));
-
-      membersLocal = membersLocal.filter(m => m.id !== id);
-      delete inventoriesLocal[id];
-      markDirty('miembros', 'inventarios');
-      toast('Miembro eliminado correctamente', 'info', 2000);
-    } catch (err) {
-      console.error('Error eliminando miembro:', err);
-      toast('Error al eliminar miembro: ' + (err.message || err), 'error');
-    }
-  });
-
-  // Toggle 500 aportaciones
-  const btnToggle = card.querySelector('.btn-toggle-500');
-  btnToggle?.addEventListener('click', async (e) => {
-    e.stopPropagation();
-    const memberLocal = membersLocal.find(m => m.id === member.id) || member;
-    const current = !!memberLocal.tiene500;
-    const next = !current;
-
-    btnToggle.textContent = next ? '🎖️ 500' : '❌ 500';
-    btnToggle.classList.toggle('active', next);
-
-    try {
-      await updateDoc(doc(db, 'profiles', member.id), { tiene500: next });
-      memberLocal.tiene500 = next;
-      toast(`500 aportaciones ${next ? 'activadas' : 'desactivadas'}`, 'info', 1400);
-    } catch (err) {
-      btnToggle.textContent = current ? '🎖️ 500' : '❌ 500';
-      btnToggle.classList.toggle('active', current);
-      console.error('Error toggling tiene500:', err);
-      toast('Error actualizando (500): ' + (err.message || err), 'error');
-    }
-  });
-
-  return card;
-}
-
-// ------------------ Sugerencias de miembro ------------------
-function showMemberSuggestions(q) {
-  if (!sugerenciasMiembro) return;
-  sugerenciasMiembro.innerHTML = '';
-  if (!q) { if (buscarMiembroInput) buscarMiembroInput.dataset.id = ''; sugerenciasMiembro.classList.remove('active'); return; }
-  const matches = membersLocal.filter(m => (m.displayName || m.username || '').toLowerCase().includes(q)).slice(0, 8);
-  if (!matches.length) { if (buscarMiembroInput) buscarMiembroInput.dataset.id = ''; sugerenciasMiembro.classList.remove('active'); return; }
-  matches.forEach(m => {
-    const div = document.createElement('div'); div.textContent = m.displayName || m.username; div.tabIndex = 0;
-    div.addEventListener('click', () => {
-      buscarMiembroInput.value = m.displayName || m.username;
-      buscarMiembroInput.dataset.id = m.id;
-      sugerenciasMiembro.classList.remove('active');
-      sugerenciasMiembro.innerHTML = '';
-    });
-    div.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') div.click(); });
-    sugerenciasMiembro.appendChild(div);
-  });
-  sugerenciasMiembro.classList.add('active');
-}
-
-const debouncedShowMemberSuggestions = createDebounce(showMemberSuggestions, 150);
-
-buscarMiembroInput?.addEventListener('input', (e) => {
-  const q = (e.target.value || '').trim().toLowerCase();
-  if (buscarMiembroInput.dataset.id) {
-    const sel = membersLocal.find(m => m.id === buscarMiembroInput.dataset.id);
-    if (!sel || ((sel.displayName || sel.username || '').toLowerCase() !== (e.target.value || '').toLowerCase())) buscarMiembroInput.dataset.id = '';
-  }
-  debouncedShowMemberSuggestions(q);
-});
-
-document.addEventListener('click', (e) => {
-  const target = e.target;
-  if (target === buscarMiembroInput || (sugerenciasMiembro && sugerenciasMiembro.contains(target))) return;
-  if (sugerenciasMiembro) sugerenciasMiembro.classList.remove('active');
-});
-
-// ------------------ Modal de inventario ------------------
+// =====================================================
+// MODAL DE INVENTARIO
+// =====================================================
 const modal = byId('modal-inventario');
 const modalClose = byId('modal-close');
 
@@ -899,8 +1061,13 @@ document.addEventListener('keydown', (e) => {
 
 async function mostrarInventarioMiembro(miembro) {
   try {
-    const snap = await getDocs(query(collection(db, 'inventories'), where('userId', '==', miembro.id)));
+    const [snap, txSnap] = await Promise.all([
+      getDocs(query(collection(db, 'inventories'), where('userId', '==', miembro.id))),
+      getDocs(query(collection(db, 'profiles', miembro.id, 'transactions'), orderBy('createdAt', 'desc'), limit(TX_LIMIT)))
+        .catch(e => { console.error('transactions:', e); return { docs: [] }; })
+    ]);
     const items = []; snap.forEach(d => items.push({ id: d.id, ...d.data() }));
+    const txs = txSnap.docs.map(d => ({ id: d.id, ...d.data() }));
 
     const catalogoMap = new Map(catalogo.map(c => [c.id, c]));
 
@@ -951,7 +1118,6 @@ async function mostrarInventarioMiembro(miembro) {
         const fileName = itemMeta.imagen ? String(itemMeta.imagen) : 'default.png';
         const imageUrl = `./images/${encodeURIComponent(fileName)}`;
 
-        // Solo el porcentaje efectivo (el más alto)
         let pctHtml = '';
         if (pctItem !== null || pctRank > 0) {
           pctHtml = ` <strong class="pct-strong">${Math.round(eff * 100)}%</strong>`;
@@ -990,9 +1156,14 @@ async function mostrarInventarioMiembro(miembro) {
       </div>
 
       ${items.length ? `<div class="inventario-items">${itemCards}</div>` : `<p class="sub">Este miembro no tiene objetos en su inventario</p>`}
+
+      <div class="tx-section">
+        <h4>📜 Transacciones <span class="small">(últimas ${TX_LIMIT})</span></h4>
+        ${renderTransacciones(txs)}
+      </div>
     `;
 
-    // Botones de copiado (cabecera): nombre, hash sin "#" y valor sin puntos
+    // botones para copiar nombre, hash (sin "#") y valor (sin puntos)
     const copyValues = {
       ...parseNombreHash(miembro.displayName || miembro.username || ''),
       valor: String(Math.round(totalValor))
@@ -1019,7 +1190,7 @@ async function mostrarInventarioMiembro(miembro) {
       };
     }
 
-    // Quitar 1 unidad
+    // quitar 1 unidad de un objeto
     body.onclick = async (e) => {
       const btn = e.target.closest('.item-delete');
       if (!btn) return;
@@ -1028,19 +1199,25 @@ async function mostrarInventarioMiembro(miembro) {
         const invRef = doc(db, 'inventories', btn.dataset.id);
         const invSnap = await getDoc(invRef);
         if (!invSnap.exists()) return mostrarInventarioMiembro(miembro);
-        const currentQty = Number(invSnap.data().qty || 0);
+        const invData = invSnap.data();
+        const currentQty = Number(invData.qty || 0);
+        const meta = catalogoMap.get(invData.itemId) || {};
         if (currentQty > 1) await updateDoc(invRef, { qty: currentQty - 1, updatedAt: serverTimestamp() });
         else await deleteDoc(invRef);
+        await logTransaction(miembro.id, 'remove', [{ nombre: meta.nombre || invData.itemId, qty: 1 }], valorUnitario(miembro, meta));
         mostrarInventarioMiembro(miembro);
       } catch (err) { console.error(err); toast('Error al quitar 1 unidad: ' + (err.message || err), 'error'); }
     };
 
-    // Vaciar inventario
+    // vaciar inventario entero
     byId('clear-inventory')?.addEventListener('click', async () => {
       if (!(await confirmDialog('Esta acción no se puede deshacer.', `¿Vaciar el inventario de ${miembro.displayName || miembro.username}?`))) return;
       try {
         const snapClear = await getDocs(query(collection(db, 'inventories'), where('userId', '==', miembro.id)));
         await Promise.all(snapClear.docs.map(d => deleteDoc(d.ref)));
+        if (items.length) {
+          await logTransaction(miembro.id, 'clear', items.map(it => ({ nombre: (catalogoMap.get(it.itemId) || {}).nombre || it.itemId, qty: it.qty })), totalValor);
+        }
         toast('Inventario vaciado');
         mostrarInventarioMiembro(miembro);
       } catch (err) { console.error(err); toast('Error vaciando inventario: ' + (err.message || err), 'error'); }
@@ -1058,77 +1235,9 @@ async function mostrarInventarioMiembro(miembro) {
   }
 }
 
-// ------------------ Crear miembro / item ------------------
-byId('btn-crear-miembro')?.addEventListener('click', async () => {
-  const nombre = (byId('mi-nombre')?.value || '').trim();
-  if (!nombre) return toast('Nombre obligatorio', 'error');
-
-  const id = nombre.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-_]/g, '');
-  const rango = byId('mi-rango')?.value || '';
-  const tiene500 = byId('mi-500')?.checked || false;
-
-  try {
-    await setDoc(doc(db, 'profiles', id), { displayName: nombre, username: id, rankId: rango, tiene500 });
-    toast('Miembro creado: ' + nombre);
-    byId('mi-nombre').value = '';
-  } catch (err) {
-    console.error(err);
-    toast('Error creando miembro: ' + (err.message || err), 'error');
-  }
-});
-
-byId('btn-crear-catalogo')?.addEventListener('click', async () => {
-  const nombre = (byId('cat-nombre')?.value || '').trim();
-  const valor = Number(byId('cat-valor')?.value) || 0;
-  const pagable = byId('cat-pagable')?.checked ?? true;
-  const pctInput = (byId('cat-pct')?.value || '').trim();
-  const imagen = (byId('cat-imagen')?.value || '').trim() || null;
-
-  if (!nombre || valor <= 0) return toast('Nombre y valor válidos requeridos', 'error');
-
-  const itemId = nombre.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-_]/g, '');
-
-  let pct = null;
-  if (pctInput !== '') {
-    const n = Number(pctInput);
-    if (isNaN(n) || n < 0 || n > 100) return toast('Porcentaje inválido (0-100)', 'error');
-    pct = n / 100;
-  }
-
-  const docData = { nombre, valorBase: valor, pagable, pct };
-  if (imagen) docData.imagen = imagen;
-
-  try {
-    await setDoc(doc(db, 'items', itemId), docData);
-    toast('Objeto agregado al catálogo');
-    ['cat-nombre', 'cat-valor', 'cat-pct', 'cat-imagen'].forEach(id => { const el = byId(id); if (el) el.value = ''; });
-    if (byId('cat-pagable')) byId('cat-pagable').checked = true;
-  } catch (err) {
-    console.error(err);
-    toast('Error creando item: ' + (err.message || err), 'error');
-  }
-});
-
-// Cerrar selects personalizados: clic fuera o Escape
-document.addEventListener('click', (e) => {
-  document.querySelectorAll('.custom-select-wrapper.open').forEach(w => {
-    if (!w.contains(e.target)) {
-      w.classList.remove('open');
-      w.querySelector('.sugerencias')?.classList.remove('active');
-    }
-  });
-});
-
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    document.querySelectorAll('.custom-select-wrapper.open').forEach(w => {
-      w.classList.remove('open');
-      w.querySelector('.sugerencias')?.classList.remove('active');
-    });
-  }
-});
-
-// ------------------ Init UI ------------------
+// =====================================================
+// INIT UI
+// =====================================================
 document.addEventListener('DOMContentLoaded', () => {
   const activeNav = document.querySelector('.nav-btn.active') || document.querySelector('.nav-btn[data-view]');
   if (activeNav?.dataset.view) {
@@ -1139,7 +1248,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const actividadSel = byId('actividad');
   if (actividadSel) createCustomSelectFromNative(actividadSel);
 
-  // Toggle "500 aportaciones" del formulario de miembros
+  // el checkbox de "500 aportaciones" se sustituye por un botón
   (function initMi500Toggle() {
     const chk = byId('mi-500');
     if (!chk) return;
@@ -1181,10 +1290,3 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (!membersLocal.length) cargarDatosIniciales().catch(() => { });
 });
-
-// Filtros de búsqueda (cada uno afecta solo a su lista)
-const debouncedRenderMiembros = createDebounce((q) => renderMiembros(q), 200);
-const debouncedRenderInventarios = createDebounce((q) => renderInventariosGrid(q), 200);
-
-byId('filtro-miembros')?.addEventListener('input', (e) => debouncedRenderMiembros((e.target.value || '').trim()));
-byId('buscador-inventario')?.addEventListener('input', (e) => debouncedRenderInventarios((e.target.value || '').trim()));
