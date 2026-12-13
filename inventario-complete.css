@@ -1922,6 +1922,74 @@ select:disabled {
 }
 
 /* ===========================
+   TRANSACCIONES
+   =========================== */
+
+.tx-section {
+  margin-top: 2rem;
+  padding-top: 1.5rem;
+  border-top: 2px solid var(--border);
+}
+
+.tx-section h4 {
+  font-size: 1.1rem;
+  font-weight: 700;
+  margin-bottom: 1rem;
+}
+
+.tx-row {
+  background: var(--bg-4);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.tx-row.tx-remove { border-left-color: var(--warning); }
+.tx-row.tx-clear { border-left-color: var(--error); }
+
+.tx-head {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 0.85rem;
+}
+
+.tx-time {
+  font-size: 0.75rem;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.tx-text { flex: 1; min-width: 160px; }
+
+.tx-total {
+  font-weight: 700;
+  color: var(--success);
+}
+
+.tx-remove .tx-total { color: var(--warning); }
+.tx-clear .tx-total { color: var(--error); }
+
+.tx-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+
+.tx-item {
+  font-size: 0.75rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: var(--radius-full);
+  background: var(--bg-3);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+}
+
+/* ===========================
    RESPONSIVE
    =========================== */
 
