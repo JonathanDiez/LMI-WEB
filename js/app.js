@@ -1163,17 +1163,19 @@ async function mostrarInventarioMiembro(miembro) {
       </div>
     `;
 
-    // botones para copiar nombre, hash (sin "#") y valor (sin puntos)
+    // botones para copiar: 1 Nombre_Apellido · 2 Cantidad a pagar · 3 Mensaje · 4 Hash (sin "#")
     const copyValues = {
       ...parseNombreHash(miembro.displayName || miembro.username || ''),
-      valor: String(Math.round(totalValor))
+      valor: String(Math.round(totalValor)),
+      mensaje: 'Pago Quincenal'
     };
     const copyBox = byId('modal-copy');
     if (copyBox) {
       copyBox.innerHTML = `
         <button type="button" class="btn-copy" data-copy="nombre" title="Copiar nombre">👤</button>
+        <button type="button" class="btn-copy" data-copy="valor" title="Copiar cantidad a pagar">💰</button>
+        <button type="button" class="btn-copy" data-copy="mensaje" title="Copiar mensaje">💬</button>
         <button type="button" class="btn-copy" data-copy="hash" title="Copiar hash">#️⃣</button>
-        <button type="button" class="btn-copy" data-copy="valor" title="Copiar valor">💰</button>
       `;
       copyBox.onclick = async (e) => {
         const copyBtn = e.target.closest('.btn-copy');
